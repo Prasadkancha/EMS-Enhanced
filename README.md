@@ -1,0 +1,24 @@
+Endpoint review
+Most endpoints are structurally sound (role guards, ownership checks in EmployeeController.GetById, DocumentController, SalaryController all look correct). But I found one critical issue and a few smaller ones:
+🔴 Critical — plain-text password check is still live in this zip
+In AuthService.LoginAsync:
+csharpif (user == null || user.Password != request.Password)
+    return null;
+BCrypt.Net-Next is in your .csproj but never called anywhere in the codebase — EmployeeService.CreateEmployeeAsync also stores dto.Password raw. Your memory of this project says this was fixed already, but in this specific zip it's back to plain text on both login and creation. I'll fix this below since it blocks everything else being meaningful (audit fields don't matter much if creds are in clear text).
+🟠 Other issues
+
+Secrets committed in appsettings.json — real Postgres password and a placeholder-looking JWT key are hardcoded. Move both to environment variables (I've done this in the Docker Compose below) or dotnet user-secrets for local dev.
+DocumentController.GetFiles takes [FromQuery] int employeeId as non-nullable/required — if an Admin omits it (wanting "all files"), ASP.NET returns 400 rather than a sensible "list all" behavior. Minor, but worth a default.
+No global exception-handling middleware — right now EmployeeService throws raw exceptions with inner DB messages back to the client (DATABASE INSERTION FAILURE DETECTED: ...), which leaks schema details in the response body. Fine for your own Swagger debugging now, but should go behind a generic error handler before this is "done."
+No pagination on GetAll endpoints (EmployeeController.GetAll, SalaryController.GetMasterSheet) — fine at low data volume, will matter later.
+"API versioning" today is just a hardcoded Api/v1/... route string, not real ASP.NET API versioning (no version negotiation, no way to add v2 without duplicating controllers).
+
+I'll fix #1 in the auth code below since it's foundational. For the rest of your checklist (soft delete, audit fields, caching, real API versioning, rate limiting, health checks, correlation IDs, background job, unit tests) — say the word and I'll do those next; for now I'm focusing on the two you called out: Docker support and Generic repository / specification pattern, plus the password fix since it undermines everything else.Identified missing namespace dependency for specification pattern implementationIdentified missing namespace dependency for specification pattern implementationNow a concrete example specification, plus refactoring DepartmentService to use the repository/spec pattern so you can see the whole flow end-to-end (this is the smallest module, easiest to compare against your original):Identified predicate combination issue requiring consolidated expression logicIdentified predicate combination issue requiring consolidated expression logicNow the refactored DepartmentService using the generic repository (drop-in replacement — same interface, same behavior):DepartmentService refactored to use generic repository + specificationsDepartmentService refactored to use generic repository + specificationsNow the DI registration snippet and password fix:Strategized password security implementation and flagged data migration requirementsStrategized password security implementation and flagged data migration requirementsNow the Docker support:Assembled comprehensive project review with Docker and repository pattern improvementsAssembled comprehensive project review with Docker and repository pattern improvementsEverything is set up in the README.md inside the zip with exact file placement — worth reading first since Docker Compose builds from your repo root, not the project subfolder.
+What's in it:
+
+Docker/ — Dockerfile, docker-compose.yml (API + Postgres with a healthcheck so the API waits for the DB), .env.example, .dockerignore. Secrets come from env vars, not hardcoded.
+Repository/ — IGenericRepository<T> / GenericRepository<T>, plus a full specification pattern (ISpecification, BaseSpecification, SpecificationEvaluator) so you can express filters/includes/ordering/paging as reusable classes instead of repeating LINQ in every service. DepartmentServiceRefactored.cs shows the whole thing wired up end-to-end as a drop-in replacement for your current DepartmentService.
+AuthFix/ — the BCrypt fix for AuthService and the one-line change needed in EmployeeService.
+
+One thing to flag again since it's easy to miss: once you apply the BCrypt fix, any existing users seeded with plain-text passwords won't be able to log in — re-create them through the hashing path first.
+Want me to migrate EmployeeService, LeaveService, etc. to the same repository pattern next, or move on to the audit fields/soft delete/API versioning items from your checklist?
